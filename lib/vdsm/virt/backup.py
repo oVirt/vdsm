@@ -273,6 +273,17 @@ def delete_checkpoints(vm, dom, checkpoint_ids):
     return dict(result=result)
 
 
+def _checkpoint_error_code(e):
+    if e.get_error_code() == libvirt.VIR_ERR_NO_DOMAIN_CHECKPOINT:
+        return exception.NoSuchCheckpointError.code
+    if e.get_error_code() in (
+        libvirt.VIR_ERR_CHECKPOINT_INCONSISTENT,
+        libvirt.VIR_ERR_INVALID_DOMAIN_CHECKPOINT,
+    ):
+        return exception.InconsistentCheckpointError.code
+    return e.get_error_code()
+
+
 def redefine_checkpoints(vm, dom, checkpoints):
     checkpoint_ids = []
     # The engine should send the list of
@@ -305,7 +316,7 @@ def redefine_checkpoints(vm, dom, checkpoints):
             result = {
                 'checkpoint_ids': checkpoint_ids,
                 'error': {
-                    'code': e.get_error_code(),
+                    'code': _checkpoint_error_code(e),
                     'message': e.get_error_message(),
                 },
             }
