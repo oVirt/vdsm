@@ -965,6 +965,49 @@ def test_redefine_checkpoints_succeeded():
     assert res["result"] == expected_result
 
 
+def test_redefine_checkpoints_validate_default():
+    # The default is validating the checkpoints against qemu's live state.
+    dom = FakeDomainAdapter(output_checkpoints=[CHECKPOINT_1, CHECKPOINT_2])
+    vm = FakeVm()
+
+    res = backup.redefine_checkpoints(vm, dom, FAKE_CHECKPOINT_CFG)
+
+    expected_flags = (
+        libvirt.VIR_DOMAIN_CHECKPOINT_CREATE_REDEFINE
+        | libvirt.VIR_DOMAIN_CHECKPOINT_CREATE_REDEFINE_VALIDATE
+    )
+    assert res["result"]["checkpoint_ids"] == [
+        CHECKPOINT_1.getName(),
+        CHECKPOINT_2.getName(),
+    ]
+    assert [flags for xml, flags in dom.create_checkpoint_calls] == [
+        expected_flags,
+        expected_flags,
+    ]
+
+
+def test_redefine_checkpoints_without_validation():
+    # Validation disabled: the redefine is a pure metadata operation, so a
+    # checkpoint with a broken bitmap can be defined in order to delete it
+    # (deleting it makes qemu remove its bitmap).
+    dom = FakeDomainAdapter(output_checkpoints=[CHECKPOINT_1, CHECKPOINT_2])
+    vm = FakeVm()
+
+    res = backup.redefine_checkpoints(
+        vm, dom, FAKE_CHECKPOINT_CFG, validate=False
+    )
+
+    expected_flags = libvirt.VIR_DOMAIN_CHECKPOINT_CREATE_REDEFINE
+    assert res["result"]["checkpoint_ids"] == [
+        CHECKPOINT_1.getName(),
+        CHECKPOINT_2.getName(),
+    ]
+    assert [flags for xml, flags in dom.create_checkpoint_calls] == [
+        expected_flags,
+        expected_flags,
+    ]
+
+
 def test_redefine_checkpoints_failed():
     dom = FakeDomainAdapter()
     # simulating an error that raised during
