@@ -357,7 +357,7 @@ def nvidia_sysfs(tmp_path, monkeypatch):
     monkeypatch.setattr(hostdev, 'supervdsm', FakeNvidiaSuperVdsm(tmp_path))
     monkeypatch.setattr(hostdev, '_nvidia_vgpus', {})
     monkeypatch.setattr(hostdev, '_nvidia_vgpus_to_release', set())
-    # As after the sweep at startup.
+    # As after a successful sweep at startup.
     monkeypatch.setattr(hostdev, '_nvidia_vgpu_sweep_needed', False)
     return tmp_path
 
@@ -393,12 +393,28 @@ def test_nvidia_vgpu_mdev_types(nvidia_sysfs):
         nvidia_sysfs / '0000:41:00.5' / 'nvidia' / 'current_vgpu_type'
     ).write_text('593\n')
     assert hostdev._nvidia_vgpu_mdev_types('0000:41:00.4') == {
-        'nvidia-590': {'name': 'NVIDIA A10-1Q', 'available_instances': '1'},
-        'nvidia-593': {'name': 'NVIDIA A10-4Q', 'available_instances': '1'},
+        'nvidia-590': {
+            'name': 'NVIDIA A10-1Q',
+            'available_instances': '1',
+            'migratable': False,
+        },
+        'nvidia-593': {
+            'name': 'NVIDIA A10-4Q',
+            'available_instances': '1',
+            'migratable': False,
+        },
     }
     assert hostdev._nvidia_vgpu_mdev_types('0000:41:00.5') == {
-        'nvidia-590': {'name': 'NVIDIA A10-1Q', 'available_instances': '0'},
-        'nvidia-593': {'name': 'NVIDIA A10-4Q', 'available_instances': '0'},
+        'nvidia-590': {
+            'name': 'NVIDIA A10-1Q',
+            'available_instances': '0',
+            'migratable': False,
+        },
+        'nvidia-593': {
+            'name': 'NVIDIA A10-4Q',
+            'available_instances': '0',
+            'migratable': False,
+        },
     }
     assert hostdev._nvidia_vgpu_mdev_types('0000:41:00.0') == {}
 
@@ -588,7 +604,7 @@ def test_nvidia_release_unused_vgpus(nvidia_sysfs):
     }
 
 
-def test_nvidia_vgpu_vf_setup_refused(nvidia_sysfs, monkeypatch):
+def test_nvidia_vgpu_vf_setup_refused(nvidia_sysfs, monkeypatch, caplog):
     # A vGPU VF in the device XML comes from the running XML of a vGPU VM on
     # some host, as in migration or hibernation.
     from vdsm.virt.vmdevices import hostdevice
@@ -606,6 +622,7 @@ def test_nvidia_vgpu_vf_setup_refused(nvidia_sysfs, monkeypatch):
         hostdevice.setup_device(
             _pci_hostdev('hostdev0'), {}, logging.getLogger()
         )
+    assert 'vGPU VF 0000:41:00.4 (device hostdev0)' in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -748,6 +765,17 @@ def test_nvidia_vgpu_sweep_completes(nvidia_sysfs, monkeypatch):
     assert not hostdev._nvidia_vgpu_sweep_needed
 
 
+def test_nvidia_vgpu_no_retry_before_startup_sweep(monkeypatch):
+    # The module state at vdsm start, without the nvidia_sysfs fixture. The
+    # periodic retry may run before recovery sweeps; it must not sweep then,
+    # since the sweep at startup hasn't failed.
+    def in_use():
+        raise AssertionError('libvirt must not be asked')
+
+    monkeypatch.setattr(hostdev, 'nvidia_vgpu_vfs_in_use', in_use)
+    hostdev.retry_nvidia_vgpu_releases()
+
+
 def test_nvidia_vgpu_failed_startup_sweep_retried(nvidia_sysfs, monkeypatch):
     # The sweep at startup failed: a vGPU left behind by a VM that went down
     # while vdsm wasn't running is still on its VF, and nothing is pending.
@@ -755,15 +783,20 @@ def test_nvidia_vgpu_failed_startup_sweep_retried(nvidia_sysfs, monkeypatch):
     mdev_properties = hostdev.MdevProperties(
         'nvidia-593', hostdev.MdevPlacement.COMPACT, None
     )
+    from vdsm.virt import recovery
+
     for mdev_uuid in ('used', 'leaked'):
         hostdev.spawn_mdev(mdev_properties, mdev_uuid, log)
     hostdev._nvidia_vgpus.clear()
-    monkeypatch.setattr(hostdev, '_nvidia_vgpu_sweep_needed', True)
 
     def in_use_fails():
         raise RuntimeError('cannot read domain XML')
 
     monkeypatch.setattr(hostdev, 'nvidia_vgpu_vfs_in_use', in_use_fails)
+    recovery.release_unused_nvidia_vgpus()
+    assert hostdev._nvidia_vgpu_sweep_needed
+    assert _current_vgpu_types(nvidia_sysfs)['0000:41:00.5'] == 593
+
     with pytest.raises(RuntimeError):
         hostdev.retry_nvidia_vgpu_releases()
     assert hostdev._nvidia_vgpu_sweep_needed
@@ -856,7 +889,7 @@ def test_nvidia_vgpu_vf_metadata_in_device_meta():
         None,
     ],
 )
-def test_nvidia_vgpu_vf_of_other_host(nvidia_sysfs, monkeypatch, name):
+def test_nvidia_vgpu_vf_of_other_host(nvidia_sysfs, monkeypatch, caplog, name):
     from vdsm.virt.vmdevices import hostdevice
 
     def detach(*args, **kwargs):
@@ -874,4 +907,6 @@ def test_nvidia_vgpu_vf_of_other_host(nvidia_sysfs, monkeypatch, name):
     meta = {'nvidiaVgpuVf': True}
     with pytest.raises(exception.ResourceUnavailable):
         hostdevice.setup_device(dom, meta, logging.getLogger())
+    # The address from the XML, also when no such device is on this host.
+    assert 'vGPU VF 0000:41:00.4 ' in caplog.text
     hostdevice.teardown_device(dom, logging.getLogger(), meta)

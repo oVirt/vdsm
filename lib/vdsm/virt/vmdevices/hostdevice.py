@@ -80,6 +80,20 @@ def _is_local_nvidia_vgpu_vf(type_, name):
     )
 
 
+def _pci_source_address(dom):
+    # The address in the XML, also when there is no such device on this host.
+    addr = dom.find('./source/address')
+    if addr is None:
+        return None
+    try:
+        return '%04x:%02x:%02x.%x' % tuple(
+            int(addr.get(key), 16)
+            for key in ('domain', 'bus', 'slot', 'function')
+        )
+    except (TypeError, ValueError):
+        return None
+
+
 def setup_device(dom, meta, log):
     name, type_ = _get_device_name_type(dom)
     if type_ == 'pci' and (
@@ -93,7 +107,7 @@ def setup_device(dom, meta, log):
         message = (
             'vgpu: Cannot assign vGPU VF %s (device %s) as a plain PCI '
             'device; VMs with a vGPU on a VF cannot be migrated or restored'
-            % (name, core.find_device_alias(dom))
+            % (_pci_source_address(dom), core.find_device_alias(dom))
         )
         log.error(message)
         raise exception.ResourceUnavailable(message)
