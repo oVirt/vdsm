@@ -49,9 +49,9 @@ _nvidia_vgpu_lock = threading.Lock()
 _nvidia_vgpus = {}
 # VFs whose vGPU couldn't be removed, see retry_nvidia_vgpu_releases()
 _nvidia_vgpus_to_release = set()
-# Until release_unused_nvidia_vgpus() completes once, nothing is known about
-# vGPUs left from before vdsm started, see retry_nvidia_vgpu_releases().
-_nvidia_vgpu_sweep_needed = True
+# Set when the sweep at startup fails: vGPUs left from before vdsm started are
+# known only from sysfs, see retry_nvidia_vgpu_releases().
+_nvidia_vgpu_sweep_needed = False
 
 
 CAPABILITY_TO_XML_ATTR = collections.defaultdict(
@@ -973,7 +973,9 @@ def _nvidia_current_vgpu_type(vf):
 def _nvidia_vgpu_mdev_types(vf):
     """
     Report the VF's vGPU types like libvirt's mdev_types capability, so
-    Engine can schedule VMs with these mdev types on this host.
+    Engine can schedule VMs with these mdev types on this host. They are
+    marked as not migratable: a vGPU on a VF can be neither migrated nor
+    saved, so Engine refuses both up front for VMs on this host.
     """
     if not is_nvidia_vgpu_vf(vf):
         return {}
@@ -982,6 +984,7 @@ def _nvidia_vgpu_mdev_types(vf):
         f'{_NVIDIA_MDEV_TYPE_PREFIX}{type_id}': {
             'name': name,
             'available_instances': available,
+            'migratable': False,
         }
         for type_id, name in _nvidia_creatable_vgpu_types(vf).items()
     }
@@ -1146,6 +1149,16 @@ def release_unused_nvidia_vgpus(used_vfs):
     with _nvidia_vgpu_lock:
         _release_unused_nvidia_vgpus(list(_each_nvidia_vgpu_vf()), used_vfs)
         _nvidia_vgpu_sweep_needed = False
+
+
+def nvidia_vgpu_sweep_failed():
+    """
+    Called when the sweep at startup fails, so that
+    retry_nvidia_vgpu_releases() sweeps all the VFs again.
+    """
+    global _nvidia_vgpu_sweep_needed
+    with _nvidia_vgpu_lock:
+        _nvidia_vgpu_sweep_needed = True
 
 
 def retry_nvidia_vgpu_releases():

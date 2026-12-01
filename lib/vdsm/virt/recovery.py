@@ -144,6 +144,7 @@ def release_unused_nvidia_vgpus():
         hostdev.release_unused_nvidia_vgpus(hostdev.nvidia_vgpu_vfs_in_use())
     except Exception:
         logging.exception('vgpu: Failed to release unused vGPUs')
+        hostdev.nvidia_vgpu_sweep_failed()
 
 
 def lookup_external_vms(cif):
