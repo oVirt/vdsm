@@ -74,10 +74,34 @@ def validateDirAccess(dirPath):
         )
     except OSError as e:
         if e.errno == errno.EACCES:
+            _log_free_space(dirPath)
             raise se.StorageServerAccessPermissionError(dirPath)
         raise
 
     return True
+
+
+def _log_free_space(dirPath):
+    """
+    Log the free space on dirPath after an access check failed.
+
+    Some NFS servers deny write access when the export is full, so a full
+    export is reported as a permission error. Logging the free space makes
+    this case easier to tell apart.
+    """
+    log = logging.getLogger("storage.filesd")
+    try:
+        st = getProcPool().os.statvfs(dirPath)
+    except Exception as e:
+        log.warning("Cannot get free space on %s: %s", dirPath, e)
+        return
+
+    log.warning(
+        "Access denied to %s, free space: %d bytes. If the storage is "
+        "full, access may be denied even if permissions are correct.",
+        dirPath,
+        st.f_frsize * st.f_bavail,
+    )
 
 
 def getDomUuidFromMetafilePath(metafile):
@@ -990,6 +1014,7 @@ class FileStorageDomain(sd.StorageDomain):
         Raises:
             se.StorageDomainTargetUnsupported if the underlying storage does
                 not support direct I/O.
+            se.NoSpaceLeftOnDomain if there is no space for the probe file.
             OSError if probing block size failed because of another error.
             ioprocess.Timeout if writing to storage timed out.
 
@@ -1001,6 +1026,11 @@ class FileStorageDomain(sd.StorageDomain):
         try:
             block_size = iop.probe_block_size(mountpoint)
         except OSError as e:
+            if e.errno == errno.ENOSPC:
+                log.error(
+                    "Failed to probe block size on %s: %s", mountpoint, e
+                )
+                raise se.NoSpaceLeftOnDomain(sd_id)
             if e.errno != errno.EINVAL:
                 raise
             raise se.StorageDomainTargetUnsupported(
