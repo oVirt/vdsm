@@ -2,10 +2,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 import collections
+import errno
 import fnmatch
+import logging
 import os
 import time
 import uuid
+
+import pytest
 
 from storage.storagefakelib import fake_repo
 from testlib import VdsmTestCase
@@ -14,6 +18,7 @@ from testlib import namedTemporaryDir
 from testlib import permutations
 
 from vdsm.storage import constants as sc
+from vdsm.storage import exception as se
 from vdsm.storage import fileSD
 from vdsm.storage import fileUtils
 from vdsm.storage import outOfProcess as oop
@@ -279,3 +284,91 @@ def create_domain_structure(sd_uuid, remote_path, mountpoint):
     dom_md = os.path.join(dom_dir, sd.DOMAIN_META_DATA)
     os.makedirs(dom_md)
     return SDInfo(sd_uuid, remote_path, mountpoint, dom_dir)
+
+
+class FakeIOProcess:
+
+    def __init__(self, probe_error=None, access_error=None, statvfs=None):
+        self.probe_error = probe_error
+        self.access_error = access_error
+        self.statvfs_result = statvfs
+        self.fileUtils = self
+        self.os = self
+
+    def probe_block_size(self, path):
+        if self.probe_error:
+            raise self.probe_error
+        return sc.BLOCK_SIZE_512
+
+    def validateAccess(self, path):
+        if self.access_error:
+            raise self.access_error
+
+    def statvfs(self, path):
+        if isinstance(self.statvfs_result, Exception):
+            raise self.statvfs_result
+        return self.statvfs_result
+
+
+StatVFS = collections.namedtuple("StatVFS", "f_frsize,f_bavail")
+
+
+@pytest.fixture
+def fake_iop(monkeypatch):
+    iop = FakeIOProcess()
+    monkeypatch.setattr(oop, "getProcessPool", lambda name: iop)
+    return iop
+
+
+def test_detect_block_size(fake_iop):
+    block_size = fileSD.FileStorageDomain._detect_block_size(
+        "sd-id", "/mountpoint"
+    )
+    assert block_size == sc.BLOCK_SIZE_512
+
+
+def test_detect_block_size_no_space(fake_iop):
+    fake_iop.probe_error = OSError(errno.ENOSPC, "No space left on device")
+
+    with pytest.raises(se.NoSpaceLeftOnDomain) as e:
+        fileSD.FileStorageDomain._detect_block_size("sd-id", "/mountpoint")
+
+    assert e.value.value == "sd-id"
+
+
+def test_detect_block_size_unsupported(fake_iop):
+    fake_iop.probe_error = OSError(errno.EINVAL, "Invalid argument")
+
+    with pytest.raises(se.StorageDomainTargetUnsupported):
+        fileSD.FileStorageDomain._detect_block_size("sd-id", "/mountpoint")
+
+
+def test_detect_block_size_other_error(fake_iop):
+    fake_iop.probe_error = OSError(errno.EIO, "Input/output error")
+
+    with pytest.raises(OSError) as e:
+        fileSD.FileStorageDomain._detect_block_size("sd-id", "/mountpoint")
+
+    assert e.value.errno == errno.EIO
+
+
+def test_validate_dir_access_denied_logs_free_space(fake_iop, caplog):
+    fake_iop.access_error = OSError(errno.EACCES, "Permission denied")
+    fake_iop.statvfs_result = StatVFS(f_frsize=4096, f_bavail=10)
+
+    with caplog.at_level(logging.WARNING, logger="storage.filesd"):
+        with pytest.raises(se.StorageServerAccessPermissionError):
+            fileSD.validateDirAccess("/mountpoint")
+
+    assert "free space: 40960 bytes" in caplog.text
+
+
+def test_validate_dir_access_denied_statvfs_fails(fake_iop, caplog):
+    fake_iop.access_error = OSError(errno.EACCES, "Permission denied")
+    fake_iop.statvfs_result = OSError(errno.EIO, "Input/output error")
+
+    with caplog.at_level(logging.WARNING, logger="storage.filesd"):
+        with pytest.raises(se.StorageServerAccessPermissionError):
+            fileSD.validateDirAccess("/mountpoint")
+
+    assert "Cannot get free space on /mountpoint" in caplog.text
