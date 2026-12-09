@@ -965,6 +965,49 @@ def test_redefine_checkpoints_succeeded():
     assert res["result"] == expected_result
 
 
+def test_redefine_checkpoints_validate_default():
+    # The default is validating the checkpoints against qemu's live state.
+    dom = FakeDomainAdapter(output_checkpoints=[CHECKPOINT_1, CHECKPOINT_2])
+    vm = FakeVm()
+
+    res = backup.redefine_checkpoints(vm, dom, FAKE_CHECKPOINT_CFG)
+
+    expected_flags = (
+        libvirt.VIR_DOMAIN_CHECKPOINT_CREATE_REDEFINE
+        | libvirt.VIR_DOMAIN_CHECKPOINT_CREATE_REDEFINE_VALIDATE
+    )
+    assert res["result"]["checkpoint_ids"] == [
+        CHECKPOINT_1.getName(),
+        CHECKPOINT_2.getName(),
+    ]
+    assert [flags for xml, flags in dom.create_checkpoint_calls] == [
+        expected_flags,
+        expected_flags,
+    ]
+
+
+def test_redefine_checkpoints_without_validation():
+    # Validation disabled: the redefine is a pure metadata operation, so a
+    # checkpoint with a broken bitmap can be defined in order to delete it
+    # (deleting it makes qemu remove its bitmap).
+    dom = FakeDomainAdapter(output_checkpoints=[CHECKPOINT_1, CHECKPOINT_2])
+    vm = FakeVm()
+
+    res = backup.redefine_checkpoints(
+        vm, dom, FAKE_CHECKPOINT_CFG, validate=False
+    )
+
+    expected_flags = libvirt.VIR_DOMAIN_CHECKPOINT_CREATE_REDEFINE
+    assert res["result"]["checkpoint_ids"] == [
+        CHECKPOINT_1.getName(),
+        CHECKPOINT_2.getName(),
+    ]
+    assert [flags for xml, flags in dom.create_checkpoint_calls] == [
+        expected_flags,
+        expected_flags,
+    ]
+
+
 def test_redefine_checkpoints_failed():
     dom = FakeDomainAdapter()
     # simulating an error that raised during
@@ -984,6 +1027,45 @@ def test_redefine_checkpoints_failed():
     assert res["result"] == expected_result
 
 
+def test_redefine_checkpoints_failed_no_checkpoint():
+    dom = FakeDomainAdapter()
+    # VIR_ERR_NO_DOMAIN_CHECKPOINT is translated to NoSuchCheckpointError
+    error_msg = "Checkpoint does not exist"
+    dom.errors["checkpointCreateXML"] = fake.libvirt_error(
+        [libvirt.VIR_ERR_NO_DOMAIN_CHECKPOINT, '', error_msg],
+        "Fake libvirt error",
+    )
+    vm = FakeVm()
+
+    res = backup.redefine_checkpoints(vm, dom, FAKE_CHECKPOINT_CFG)
+
+    expected_result = {
+        'checkpoint_ids': [],
+        'error': {'code': 1611, 'message': error_msg},
+    }
+    assert res["result"] == expected_result
+
+
+def test_redefine_checkpoints_failed_inconsistent_checkpoint():
+    dom = FakeDomainAdapter()
+    # VIR_ERR_CHECKPOINT_INCONSISTENT is translated to
+    # InconsistentCheckpointError
+    error_msg = "Checkpoint can't be used"
+    dom.errors["checkpointCreateXML"] = fake.libvirt_error(
+        [libvirt.VIR_ERR_CHECKPOINT_INCONSISTENT, '', error_msg],
+        "Fake libvirt error",
+    )
+    vm = FakeVm()
+
+    res = backup.redefine_checkpoints(vm, dom, FAKE_CHECKPOINT_CFG)
+
+    expected_result = {
+        'checkpoint_ids': [],
+        'error': {'code': 1612, 'message': error_msg},
+    }
+    assert res["result"] == expected_result
+
+
 def test_redefine_checkpoints_failed_after_one_succeeded():
     dom = FakeDomainAdapter(output_checkpoints=[CHECKPOINT_1, CHECKPOINT_2])
 
@@ -996,7 +1078,7 @@ def test_redefine_checkpoints_failed_after_one_succeeded():
 
     expected_result = {
         'checkpoint_ids': [CHECKPOINT_1.getName(), CHECKPOINT_2.getName()],
-        'error': {'code': 102, 'message': "Invalid checkpoint error"},
+        'error': {'code': 1612, 'message': "Invalid checkpoint error"},
     }
     assert res["result"] == expected_result
 
