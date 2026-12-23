@@ -1582,6 +1582,59 @@ class TestCommit:
             op.run()
             assert 100 == op.progress
 
+    def test_unlimited(self):
+        # Default 0: no rate limit and no copy slots
+        def commit(cmd, **kw):
+            assert '-r' not in cmd
+            assert kw['slots'] is None
+
+        with MonkeyPatchScope([(qemuimg, 'ProgressCommand', commit)]):
+            qemuimg.commit('top', topFormat=qemuimg.FORMAT.QCOW2)
+
+    def test_limits(self, monkeypatch):
+        slots = threading.BoundedSemaphore(1)
+        monkeypatch.setattr(qemuimg, '_copy_slots', lambda: slots)
+        monkeypatch.setattr(
+            qemuimg, 'config', make_config([('irs', 'copy_rate_limit', '100')])
+        )
+
+        def commit(cmd, **kw):
+            assert cmd[-3:] == ['-r', '100M', 'top']
+            assert kw['slots'] is slots
+
+        with MonkeyPatchScope([(qemuimg, 'ProgressCommand', commit)]):
+            qemuimg.commit('top', topFormat=qemuimg.FORMAT.QCOW2)
+
+    def test_commit_with_rate_limit(self, monkeypatch):
+        # Check that qemu-img accepts the arguments
+        monkeypatch.setattr(
+            qemuimg, 'config', make_config([('irs', 'copy_rate_limit', '100')])
+        )
+        with namedTemporaryDir() as tmpdir:
+            base = os.path.join(tmpdir, "base.img")
+            make_image(base, MiB, qemuimg.FORMAT.RAW, 0, "1.1")
+
+            top = os.path.join(tmpdir, "top.img")
+            make_image(
+                top,
+                MiB,
+                qemuimg.FORMAT.QCOW2,
+                1,
+                "1.1",
+                backing=base,
+                backing_format=qemuimg.FORMAT.RAW,
+            )
+
+            op = qemuimg.commit(top, topFormat=qemuimg.FORMAT.QCOW2)
+            op.run()
+            qemuio.verify_pattern(
+                base,
+                qemuimg.FORMAT.RAW,
+                offset=KiB,
+                len=KiB,
+                pattern=0xF1,
+            )
+
 
 class TestMap:
 
