@@ -371,6 +371,36 @@ class v2vTests(TestCaseBase):
             (v2v.DiskProgress(100)),
         ]
 
+    def testOutputParserSimpleProgress(self):
+        output = (
+            b'[   1.0] Creating an overlay to protect the f...\n'
+            b'[  88.0] Copying disk 1/2\n'
+            b'disk1of2 0/100\n'
+            b'nbdcopy: debug: 100/100\n'
+            b'disk1of2 25/100\n'
+            b'some messages\n'
+            b'disk1of2 100/100\n'
+            b'[ 180.0] Copying disk 2/2\n'
+            b'disk2of2 0/100\n'
+            b'disk2of2 50/100\n'
+            b'disk2of2 100/100\n'
+            b'[ 256.0] Creating output metadata\n'
+            b'[ 256.0] Finishing off'
+        )
+
+        parser = v2v.OutputParser()
+        events = list(parser.parse(io.BytesIO(output)))
+        assert events == [
+            (v2v.ImportProgress(1, 2, 'Copying disk 1/2')),
+            (v2v.DiskProgress(0)),
+            (v2v.DiskProgress(25)),
+            (v2v.DiskProgress(100)),
+            (v2v.ImportProgress(2, 2, 'Copying disk 2/2')),
+            (v2v.DiskProgress(0)),
+            (v2v.DiskProgress(50)),
+            (v2v.DiskProgress(100)),
+        ]
+
     def testGetExternalVMsWithoutDisksInfo(self):
         def internal_error(name):
             raise fake.Error(libvirt.VIR_ERR_INTERNAL_ERROR)

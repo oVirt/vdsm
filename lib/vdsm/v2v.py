@@ -1026,7 +1026,11 @@ class ImportVm(object):
 
 class OutputParser(object):
     COPY_DISK_RE = re.compile(br'.*(Copying disk (\d+)/(\d+)).*')
-    DISK_PROGRESS_RE = re.compile(br'\s+\((\d+).*|.+ (\d+)% \[[*-]+\]')
+    # virt-v2v -v may report the progress as "disk1of2 42/100", one per line,
+    # instead of the progress bar.
+    DISK_PROGRESS_RE = re.compile(
+        br'\s+\((\d+).*|.+ (\d+)% \[[*-]+\]|disk\d+of\d+ (\d+)/100\s*$'
+    )
 
     def parse(self, stream):
         for line in stream:
