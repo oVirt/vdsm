@@ -73,6 +73,7 @@ test_modules = \
 	taskset_test.py \
 	testlib_test.py \
 	tool_confmeta_test.py \
+	tool_configurators_sanlock_test.py \
 	tool_test.py \
 	throttledlog_test.py \
 	validate_test.py \

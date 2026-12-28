@@ -151,8 +151,17 @@ Requires: python3-libvirt
 Requires: iscsi-initiator-utils >= 6.2.0.873-21
 
 # sanlock
+# Sanlock 5.0 and 5.1.0 without the paxos compatibility fix [1] can only
+# read leases written in their own on-disk format version, so they reject
+# the paxos 6.4 leases vdsm configures. The fix is available in upstream
+# sanlock 5.1.1 and in EL10 sanlock 5.1.0-3.
+# [1] https://pagure.io/sanlock/c/23ed6c450f5cd31bd81e4758fe253c4614faed5c
 Requires: python3-sanlock >= 3.8.3-3
+%if 0%{?rhel} >= 10
+Requires: sanlock >= 5.1.0-3
+%else
 Requires: sanlock >= 3.8.3-3
+%endif
 
 Requires: device-mapper-multipath
 
