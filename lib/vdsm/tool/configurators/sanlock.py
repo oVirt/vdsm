@@ -17,6 +17,23 @@ from . import YES, NO
 PID_FILE = "/run/sanlock/sanlock.pid"
 REQUIRED_GROUPS = {constants.QEMU_PROCESS_GROUP, constants.VDSM_GROUP}
 
+# Options that only sanlock >= 5.0 understands; older versions ignore them
+# when parsing sanlock.conf, and never report them in "client status -D".
+# The presence of "use_compare_and_write" in the daemon status identifies
+# sanlock >= 5.0.
+_SANLOCK_5_OPTIONS = frozenset({
+    "use_compare_and_write",
+    "create_old_paxos_disk_version",
+    "create_old_delta_disk_version",
+})
+
+# Sanlock >= 5.0 reports these config entries as separate boolean flags in
+# "client status -D".
+_SANLOCK_STATUS_FLAGS = {
+    "create_old_paxos_disk_version": "create_paxos_64",
+    "create_old_delta_disk_version": "create_delta_40",
+}
+
 # Configuring requires stopping sanlock.
 services = ('sanlock',)
 
@@ -143,6 +160,20 @@ def _config_for_vdsm():
         # Next to that, it also causes sanlock to run under uid 0 (root).
 
         "use_compare_and_write": "no",
+
+        # Sanlock 5.0.0 (commit e68723c12a) also changed the default
+        # on-disk lease format to paxos 7.0 / delta 5.0. Older sanlock
+        # versions (e.g. 4.1.0 on EL9) cannot read the new format and
+        # fail with "Lease format version on storage is not recognized",
+        # breaking mixed clusters with hosts running older sanlock.
+        # These options keep the old on-disk format (paxos 6.4 /
+        # delta 4.0) that all sanlock versions supported by vdsm
+        # understand. When introducing storage domain version 6, we can
+        # reconsider and use a more recent lease format. The entries are
+        # ignored on sanlock < 5.0.
+
+        "create_old_paxos_disk_version": "6.4",
+        "create_old_delta_disk_version": "4.0",
     }
 
 
@@ -161,12 +192,20 @@ def _restart_needed():
 
     options = _daemon_options()
     if options is not None:
+        is_sanlock_5 = "use_compare_and_write" in options
         for key, value in _config_for_vdsm().items():
-            if key == "use_compare_and_write" and key not in options:
-                continue  # unknown to sanlock < 5.0, conf entry is ignored
+            # Sanlock < 5.0 ignores these entries in sanlock.conf and
+            # never reports them in "client status -D".
+            if key in _SANLOCK_5_OPTIONS and not is_sanlock_5:
+                continue
+            # Sanlock >= 5.0 reports the "create_old_*" config entries as
+            # separate boolean flags in "client status -D".
+            if key in _SANLOCK_STATUS_FLAGS:
+                if options.get(_SANLOCK_STATUS_FLAGS[key]) != "1":
+                    return True
             # When upgrading sanlock < 3.8.3, "max_worker_threads" is missing.
             # See https://bugzilla.redhat.com/2013383
-            if options.get(key) != value:
+            elif options.get(key) != value:
                 return True
 
     return False
