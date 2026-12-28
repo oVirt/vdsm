@@ -21,11 +21,13 @@ REQUIRED_GROUPS = {constants.QEMU_PROCESS_GROUP, constants.VDSM_GROUP}
 # when parsing sanlock.conf, and never report them in "client status -D".
 # The presence of "use_compare_and_write" in the daemon status identifies
 # sanlock >= 5.0.
-_SANLOCK_5_OPTIONS = frozenset({
-    "use_compare_and_write",
-    "create_old_paxos_disk_version",
-    "create_old_delta_disk_version",
-})
+_SANLOCK_5_OPTIONS = frozenset(
+    {
+        "use_compare_and_write",
+        "create_old_paxos_disk_version",
+        "create_old_delta_disk_version",
+    }
+)
 
 # Sanlock >= 5.0 reports these config entries as separate boolean flags in
 # "client status -D".
@@ -84,20 +86,23 @@ def _groups_issues():
     """
     Return set of groups missing for user sanlock.
     """
-    actual_groups = {g.gr_name for g in grp.getgrall()
-                     if constants.SANLOCK_USER in g.gr_mem}
+    actual_groups = {
+        g.gr_name for g in grp.getgrall() if constants.SANLOCK_USER in g.gr_mem
+    }
     return REQUIRED_GROUPS - actual_groups
 
 
 def _configure_groups():
     try:
-        commands.run([
-            '/usr/sbin/usermod',
-            '-a',
-            '-G',
-            ','.join(REQUIRED_GROUPS),
-            constants.SANLOCK_USER
-        ])
+        commands.run(
+            [
+                '/usr/sbin/usermod',
+                '-a',
+                '-G',
+                ','.join(REQUIRED_GROUPS),
+                constants.SANLOCK_USER,
+            ]
+        )
     except cmdutils.Error as e:
         raise RuntimeError("Failed to perform sanlock config: {}".format(e))
 
@@ -110,9 +115,11 @@ def _config_file_issues():
     Return dict of options that need to be configured for vdsm.
     """
     conf = sanlockconf.load()
-    return {option: value
-            for option, value in _config_for_vdsm().items()
-            if conf.get(option) != value}
+    return {
+        option: value
+        for option, value in _config_for_vdsm().items()
+        if conf.get(option) != value
+    }
 
 
 def _configure_config_file():
@@ -132,35 +139,29 @@ def _config_for_vdsm():
     hardware_id = host.uuid()
     if hardware_id is None:
         raise RuntimeError(
-            "Cannot get host hardware id: please add host to engine")
+            "Cannot get host hardware id: please add host to engine"
+        )
 
     return {
-
         # If not configured, sanlock generates a new UUID on each
         # restart.  Using constant host name, recovery from unclean
         # shutdown is 3 times faster. Using the host hardware id will
         # make it easier to detect which host is related to sanlock
         # issues.
         # See https://bugzilla.redhat.com/1508098
-
         "our_host_name": hardware_id,
-
         # If not configured, sanlock uses 8 worker threads, limiting
         # concurrent add_lockspace calls. Using 40 worker threads,
         # activating a host with 40 storage domains is 3 times faster.
         # We use 50 worker threads to optimize for 50 storage domains.
         # See https://bugzilla.redhat.com/1902468
-
         "max_worker_threads": "50",
-
         # Since sanlock 5.0.0 (commit e68723c12a), there is a new caw
         # options. Which is enabled by default.
         # But this breaks compatibility with older versions of sanlock.
         # So we disable it explicitly.
         # Next to that, it also causes sanlock to run under uid 0 (root).
-
         "use_compare_and_write": "no",
-
         # Sanlock 5.0.0 (commit e68723c12a) also changed the default
         # on-disk lease format to paxos 7.0 / delta 5.0. Older sanlock
         # versions (e.g. 4.1.0 on EL9) cannot read the new format and
@@ -171,7 +172,6 @@ def _config_for_vdsm():
         # understand. When introducing storage domain version 6, we can
         # reconsider and use a more recent lease format. The entries are
         # ignored on sanlock < 5.0.
-
         "create_old_paxos_disk_version": "6.4",
         "create_old_delta_disk_version": "4.0",
     }
@@ -231,10 +231,10 @@ def _daemon_groups():
     match = re.search(r"^Groups:\t?(.*)$", status, re.MULTILINE)
     if not match:
         raise RuntimeError(
-            "Cannot get sanlock daemon groups: {!r}".format(status))
+            "Cannot get sanlock daemon groups: {!r}".format(status)
+        )
 
-    return {grp.getgrgid(int(s)).gr_name
-            for s in match.group(1).split()}
+    return {grp.getgrgid(int(s)).gr_name for s in match.group(1).split()}
 
 
 def _daemon_options():
