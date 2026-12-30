@@ -29,6 +29,9 @@ from vdsm.storage import lvmfilter
 
 _LVM_DEVICES_DIR = "/etc/lvm/devices"
 
+# Reported by "lvmdevices --check" when the devices file is not up to date.
+_UPDATES_NEEDED = b"Updates needed for devices file"
+
 
 log = logging.getLogger("lvmdevices")
 
@@ -249,8 +252,14 @@ def _run_check():
     p = commands.start(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     out, err = commands.communicate(p)
 
-    if p.returncode == 0 and err:
-        log.warning("Found following issues in LVM devices file: %s", err)
-
-    if p.returncode != 0:
+    # lvmdevices exits with an error also when the file is valid, but some
+    # fields should be updated, e.g. PRODUCT_UUID is missing in a new file.
+    if p.returncode != 0 and _UPDATES_NEEDED not in err:
         raise cmdutils.Error(cmd, p.returncode, out, err)
+
+    if err:
+        log.warning(
+            "Found following issues in LVM devices file: out=%s err=%s",
+            out,
+            err,
+        )
