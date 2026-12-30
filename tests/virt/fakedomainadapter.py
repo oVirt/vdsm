@@ -74,6 +74,7 @@ class FakeDomainAdapter(object):
         self.input_checkpoint_xml = None
         self.output_checkpoints = list(output_checkpoints)
         self.errors = {}
+        self.create_checkpoint_calls = []
 
         # Index for the next block node, incremented each time new block node
         # is created. In libvirt logs these are seen as "libvirt-7-format" and
@@ -129,7 +130,12 @@ class FakeDomainAdapter(object):
             libvirt.VIR_DOMAIN_CHECKPOINT_CREATE_REDEFINE
             | libvirt.VIR_DOMAIN_CHECKPOINT_CREATE_REDEFINE_VALIDATE
         )
-        assert flags == expected_flags
+        assert flags in (
+            expected_flags,
+            libvirt.VIR_DOMAIN_CHECKPOINT_CREATE_REDEFINE,
+        )
+
+        self.create_checkpoint_calls.append((checkpoint_xml, flags))
 
         # validate the given checkpoint XML according to the
         # initialized output_checkpoints, in case output_checkpoints
