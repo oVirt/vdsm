@@ -49,11 +49,22 @@ def configure(vgs):
     Configure lvm to use devices file and create initial system devices file.
     When we succeed, remove lvm filter if there is any, as it's not needed
     any more.
+
+    Return sorted list of devices used by the imported VGs, but missing in the
+    devices file. If the list is not empty, lvm configuration is not changed,
+    since lvm would not be able to access these devices.
     """
     # Always configure devices file. File maybe be empty or not up to date.
     # On the other hand configuring correct devices file doesn't cause any
     # harm.
-    _create_system_devices(vgs)
+    imported_vgs = _create_system_devices(vgs)
+
+    # Check the contents before enabling the devices file. Otherwise the next
+    # run would report that lvm devices are already configured.
+    missing = _find_missing_devices(imported_vgs)
+    if missing:
+        log.error("Devices missing in LVM devices file: %s", missing)
+        return missing
 
     # Devices file was created, enable devices/use_devicesfile in lvm config.
     log.debug("Enabling lvm devices/use_devicesfile.")
@@ -66,6 +77,8 @@ def configure(vgs):
     # We are done with configuration of lvm devices file and lvm filter is not
     # needed/used any more. Remove it, if there is any.
     lvmfilter.remove_filter()
+
+    return []
 
 
 def _enabled():
@@ -112,6 +125,8 @@ def _create_system_devices(vgs):
     lvmfilter.find_lvm_mounts) plus any other VGs already visible to
     lvm, so external storage VGs are not evicted when vdsm rebuilds
     the devices file.
+
+    Return sorted list of the imported VGs.
     """
     devices_file = _get_devices_file_path()
 
@@ -130,11 +145,14 @@ def _create_system_devices(vgs):
             )
             os.makedirs(os.path.dirname(devices_file), exist_ok=True)
             fileUtils.atomic_write(devices_file, data.encode("utf-8"))
-            return
+            return []
 
     # Import visible and requested VGs, filtering out duplicate VGs.
-    for vg in sorted(set(existing_vgs) | set(vgs)):
+    wanted_vgs = sorted(set(existing_vgs) | set(vgs))
+    for vg in wanted_vgs:
         _run_vgimportdevices(vg)
+
+    return wanted_vgs
 
 
 def _devices_file_has_entries(devices_file):
@@ -212,6 +230,61 @@ def _list_all_visible_vgs():
             continue
         result.add(name)
     return sorted(result)
+
+
+def _find_missing_devices(vgs):
+    """
+    Return sorted list of devices used by the VGs in `vgs` that lvm cannot see
+    when using the devices file.
+
+    PVs are compared by UUID, since the same PV may have different device
+    names.
+    """
+    if not vgs:
+        return []
+
+    expected = _list_pvs(vgs, use_devicesfile=0)
+    actual = _list_pvs(vgs, use_devicesfile=1)
+    return sorted(
+        name for uuid, name in expected.items() if uuid not in actual
+    )
+
+
+def _list_pvs(vgs, use_devicesfile):
+    """
+    Return dict of PV UUID to device name for available PVs used by the VGs in
+    `vgs`.
+    """
+    cmd = [
+        constants.EXT_LVM,
+        'pvs',
+        '--noheadings',
+        '--readonly',
+        '-o',
+        'pv_uuid,pv_name,vg_name,pv_missing',
+        '--separator',
+        '|',
+        '--config',
+        _devices_config(use_devicesfile=use_devicesfile),
+    ]
+
+    p = commands.start(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out, err = commands.communicate(p)
+
+    if p.returncode != 0:
+        raise cmdutils.Error(cmd, p.returncode, out, err)
+
+    pvs = {}
+    for line in out.decode("utf-8").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        uuid, name, vg_name, missing = line.split("|")
+        # If lvm cannot see all the PVs of a VG, it reports the other PVs as
+        # missing.
+        if vg_name in vgs and not missing:
+            pvs[uuid] = name
+    return pvs
 
 
 def _run_vgimportdevices(vg):

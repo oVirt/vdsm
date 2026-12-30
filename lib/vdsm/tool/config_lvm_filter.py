@@ -21,6 +21,7 @@ _NAME = 'config-lvm-filter'
 # rc=2 will be exited from parse_args() in case of invalid usage.
 CANNOT_CONFIG = 3
 NEEDS_CONFIG = 4
+MISSING_DEVICES = 5
 
 
 @expose(_NAME)
@@ -39,6 +40,8 @@ def main(*args):
             host.
         4 - User has chosen not to allow LVM filter reconfiguration, although
             found as required.
+        5 - Some devices are missing in the LVM devices file, so LVM was not
+            configured to use it.
     """
     args = parse_args(args)
 
@@ -126,7 +129,10 @@ def config_with_devices(args):
         mpathconf.configure_blacklist(wanted_wwids)
 
     # Enable lvm devices, configure devices file and remove lvm filter.
-    lvmdevices.configure(vgs)
+    missing = lvmdevices.configure(vgs)
+    if missing:
+        _print_missing_devices(missing)
+        return MISSING_DEVICES
 
     _print_success()
 
@@ -190,6 +196,23 @@ def _print_success():
 Configuration completed successfully!
 
 Please reboot to verify the configuration.
+    """
+    )
+
+
+def _print_missing_devices(devices):
+    print("ERROR: These devices are missing in the LVM devices file:")
+    print()
+    for device in devices:
+        print("  " + device)
+    print()
+    print(
+        """\
+LVM was not configured to use the devices file, since it would not be
+able to access these devices.
+
+Please add every device using 'lvmdevices --adddev DEVICE', and run
+'vdsm-tool config-lvm-filter' again.
     """
     )
 

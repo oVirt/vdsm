@@ -243,3 +243,100 @@ def test_check_no_issues(monkeypatch, caplog):
     lvmdevices._run_check()
 
     assert "Found following issues" not in caplog.text
+
+
+@pytest.fixture
+def fake_configure(monkeypatch):
+    """Capture the lvm configuration changes done by configure()."""
+    calls = []
+    monkeypatch.setattr(
+        lvmdevices, "_create_system_devices", lambda vgs: sorted(vgs)
+    )
+    monkeypatch.setattr(
+        lvmdevices,
+        "_configure_devices_file",
+        lambda enable: calls.append("enable"),
+    )
+    monkeypatch.setattr(
+        lvmdevices, "_run_check", lambda: calls.append("check")
+    )
+    monkeypatch.setattr(
+        lvmdevices.lvmfilter,
+        "remove_filter",
+        lambda: calls.append("remove_filter"),
+    )
+    return calls
+
+
+def _stub_pvs(monkeypatch, without_file, with_file):
+    """Stub pvs output without and with the devices file."""
+
+    def start(cmd, **kw):
+        use_file = "use_devicesfile = 1" in _config_arg(cmd)
+        return mock.Mock(
+            returncode=0, out=with_file if use_file else without_file
+        )
+
+    monkeypatch.setattr(lvmdevices.commands, "start", start)
+    monkeypatch.setattr(
+        lvmdevices.commands, "communicate", lambda p: (p.out, b"")
+    )
+
+
+def test_configure_no_missing_devices(monkeypatch, fake_configure):
+    pvs = b"  uuid1|/dev/sda2|vg_root|\n  uuid2|/dev/sdb|vg_root|\n"
+    _stub_pvs(monkeypatch, without_file=pvs, with_file=pvs)
+
+    assert lvmdevices.configure({"vg_root"}) == []
+    assert fake_configure == ["enable", "check", "remove_filter"]
+
+
+def test_configure_missing_devices(monkeypatch, fake_configure):
+    # If lvm cannot see all the PVs of a VG, it reports the others as missing.
+    _stub_pvs(
+        monkeypatch,
+        without_file=(
+            b"  uuid1|/dev/sda2|vg_root|\n"
+            b"  uuid2|/dev/sdc|vg_root|\n"
+            b"  uuid3|/dev/sdb|vg_root|\n"
+        ),
+        with_file=(
+            b"  uuid1|/dev/sda2|vg_root|\n"
+            b"  uuid2|[unknown]|vg_root|missing\n"
+            b"  uuid3|[unknown]|vg_root|missing\n"
+        ),
+    )
+
+    assert lvmdevices.configure({"vg_root"}) == ["/dev/sdb", "/dev/sdc"]
+    # The host configuration must not change.
+    assert fake_configure == []
+
+
+def test_find_missing_devices_ignores_device_name(monkeypatch):
+    _stub_pvs(
+        monkeypatch,
+        without_file=b"  uuid1|/dev/sda|vg_root|\n",
+        with_file=b"  uuid1|/dev/mapper/mpatha|vg_root|\n",
+    )
+
+    assert lvmdevices._find_missing_devices(["vg_root"]) == []
+
+
+def test_find_missing_devices_ignores_other_vgs(monkeypatch):
+    # Shared storage must not be in the devices file.
+    _stub_pvs(
+        monkeypatch,
+        without_file=(
+            b"  uuid1|/dev/sda|vg_root|\n"
+            b"  uuid2|/dev/mapper/lun|0d504179-2606-4e62-87ee-0e5502dc00da|\n"
+            b"  uuid3|/dev/sdb||\n"
+        ),
+        with_file=b"  uuid1|/dev/sda|vg_root|\n",
+    )
+
+    assert lvmdevices._find_missing_devices(["vg_root"]) == []
+
+
+def test_find_missing_devices_no_vgs(fake_lvm):
+    assert lvmdevices._find_missing_devices([]) == []
+    assert fake_lvm == []
