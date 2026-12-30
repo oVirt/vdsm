@@ -387,12 +387,13 @@ parameters = [
 
         ('copy_rate_limit', '0',
             'Maximum rate in MiB/s of each qemu-img convert used to copy '
-            'disks. 0 means unlimited.'),
+            'disks, and each qemu-img commit used to remove a snapshot of a '
+            'stopped VM. 0 means unlimited.'),
 
         ('max_concurrent_copies', '0',
-            'Maximum number of qemu-img convert disk copies running at '
-            'the same time on this host. Other copies wait. 0 means '
-            'unlimited.'),
+            'Maximum number of disk copies (qemu-img convert) and cold '
+            'merges (qemu-img commit) running at the same time on this '
+            'host. Others wait. 0 means unlimited.'),
 
         ('progress_interval', '30',
             'Time to wait (in seconds) between consecutive progress reports '

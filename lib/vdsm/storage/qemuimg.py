@@ -345,9 +345,7 @@ def convert(
         cmd.append('--bitmaps')
         cmd.append('--skip-broken-bitmaps')
 
-    rate_limit = config.getint('irs', 'copy_rate_limit')
-    if rate_limit > 0:
-        cmd.extend(('-r', '%dM' % rate_limit))
+    cmd.extend(_rate_limit_args())
 
     cmd.append(srcImage)
     cmd.append(dstImage)
@@ -369,11 +367,13 @@ def commit(top, topFormat, base=None):
 
     cmd.extend(("-f", topFormat))
 
+    cmd.extend(_rate_limit_args())
+
     cmd.append(top)
 
     # For simplicity, we always run commit in the image directory.
     workdir = os.path.dirname(top)
-    return ProgressCommand(cmd, cwd=workdir)
+    return ProgressCommand(cmd, cwd=workdir, slots=_copy_slots())
 
 
 def map(image):
@@ -395,6 +395,17 @@ def amend(image, compat):
     workdir = os.path.dirname(image)
     cmd = [_qemuimg.cmd, "amend", "-o", "compat=" + compat, image]
     _run_cmd(cmd, cwd=workdir)
+
+
+def _rate_limit_args():
+    """
+    Return the arguments limiting the rate of qemu-img convert and commit,
+    or an empty list if copy_rate_limit is not set.
+    """
+    rate_limit = config.getint('irs', 'copy_rate_limit')
+    if rate_limit > 0:
+        return ['-r', '%dM' % rate_limit]
+    return []
 
 
 _copy_slots_lock = threading.Lock()
