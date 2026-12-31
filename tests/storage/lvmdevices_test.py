@@ -6,6 +6,7 @@ from unittest import mock
 
 import pytest
 
+from vdsm.common import cmdutils
 from vdsm.storage import lvmdevices
 
 
@@ -201,3 +202,44 @@ def test_run_vgimportdevices_config(fake_lvm):
     assert "use_devicesfile = 1" in config
     assert 'multipath_wwids_file = ""' in config
     assert 'filter = ["a|.*|"]' in config
+
+
+def _stub_check(monkeypatch, rc, out, err):
+    monkeypatch.setattr(
+        lvmdevices.commands, "start", lambda *a, **kw: mock.Mock(returncode=rc)
+    )
+    monkeypatch.setattr(
+        lvmdevices.commands, "communicate", lambda p: (out, err)
+    )
+
+
+def test_check_updates_needed_is_logged(monkeypatch, caplog):
+    # Real output for a new devices file with only the vdsm header.
+    _stub_check(
+        monkeypatch,
+        rc=5,
+        out=b"  PRODUCT_UUID=2cfa6254-4f17-4f87-9c49-b073836b5e89: add\n",
+        err=b"  Updates needed for devices file.\n",
+    )
+
+    lvmdevices._run_check()
+
+    assert "PRODUCT_UUID" in caplog.text
+    assert "Updates needed for devices file" in caplog.text
+
+
+def test_check_other_error_is_raised(monkeypatch):
+    _stub_check(monkeypatch, rc=5, out=b"", err=b"  Some other error.\n")
+
+    with pytest.raises(cmdutils.Error) as e:
+        lvmdevices._run_check()
+
+    assert e.value.rc == 5
+
+
+def test_check_no_issues(monkeypatch, caplog):
+    _stub_check(monkeypatch, rc=0, out=b"", err=b"")
+
+    lvmdevices._run_check()
+
+    assert "Found following issues" not in caplog.text
